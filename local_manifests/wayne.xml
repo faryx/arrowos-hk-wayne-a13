@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Copyright (C) 2026 faryx (https://github.com/faryx)
+  SPDX-License-Identifier: Apache-2.0
+
+  Local manifest for Xiaomi Mi 6X (wayne / SDM660) on ArrowOS-HK 13.1 (Android 13).
+
+  IMPORTANT: Do NOT redefine <remote name="github" ... /> here.
+  ArrowOS-HK arrow.xml already defines <remote name="github" fetch="https://github.com/" />.
+-->
+<manifest>
+    <!-- Xiaomi Mi 6X device tree (Non-Dynamic EXT4, SELinux Enforcing) -->
+    <project path="device/xiaomi/wayne"
+             name="faryx/android_device_xiaomi_wayne"
+             remote="github"
+             revision="arrow-13.1" />
+
+    <!-- Xiaomi Mi 6X proprietary vendor blobs -->
+    <project path="vendor/xiaomi/wayne"
+             name="faryx/android_vendor_xiaomi_wayne"
+             remote="github"
+             revision="arrow-13.1" />
+
+    <!-- Xiaomi Mi 6X Linux 4.19 kernel -->
+    <project path="kernel/xiaomi/wayne"
+             name="faryx/android_kernel_xiaomi_wayne"
+             remote="github"
+             revision="arrow-13.1" />
+</manifest>

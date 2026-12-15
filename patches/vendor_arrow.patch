@@ -1,0 +1,13 @@
+diff --git a/config/props.mk b/config/props.mk
+index a3f7a1e..f69319f 100644
+--- a/config/props.mk
++++ b/config/props.mk
+@@ -34,7 +34,7 @@ PRODUCT_SYSTEM_DEFAULT_PROPERTIES += \
+ 
+ # Blur
+ PRODUCT_SYSTEM_DEFAULT_PROPERTIES += \
+-    ro.launcher.blur.appLaunch=false
++    ro.launcher.blur.appLaunch?=false
+ 
+ # Media
+ PRODUCT_SYSTEM_DEFAULT_PROPERTIES += \
