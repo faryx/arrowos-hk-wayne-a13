@@ -3,9 +3,10 @@
 Custom ROM build source, local manifest, and ROM-tree patches for **Xiaomi Mi 6X (`wayne` / SDM660)** based on **[ArrowOS-HK (`arrow-13.1_ext`)](https://github.com/ArrowOS-HK/android_manifest)**.
 
 ## Build Info
-- **ROM:** `Arrow-v13.1_ext-wayne-20261215-vanilla`
+- **ROM:** `Arrow-v13.1_ext-wayne-20261216-vanilla`
 - **Build Type:** `user` / SELinux **Enforcing**
-- **Partition Layout:** Non-Dynamic EXT4 (`system` / `vendor`)
+- **Partition Layout:** Non-Dynamic EXT4 (`system` 3.000 GiB stock-compatible / `vendor` 2.000 GiB)
+- **Built-in Kernel:** Linux `4.19.325-cip136-st20-perf` (BakaSU + SUSFS v2.4.0 + BORE 5.1.0 + HZ300, prebuilt `Image.gz-dtb`)
 - **Maintainer:** `faryx`
 - **Audio:** Lunaris Dolby (`TARGET_USE_DOLBY := true`)
 
