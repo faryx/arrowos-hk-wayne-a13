@@ -21,7 +21,9 @@ Custom ROM build source, local manifest, and ROM-tree patches for **Xiaomi Mi 6X
 - Enabled `TARGET_USE_DOLBY := true` (Lunaris Dolby) and USB OTG / audio effects configuration.
 - Custom About Phone MI 6X hardware banner & device image (`hk_about.xml`, `drawable-nodpi`).
 - CAF/MIUI-aligned LTE RSRP & WCDMA RSCP signal bar thresholds in `CarrierConfig` (`vendor.xml`: `lte_rsrp_thresholds_int_array = [-133, -125, -118, -110]`, `use_only_rsrp_for_lte_signal_bar_bool = true`).
-- ROM tree patches in `patches/` (`hardware/qcom-caf/sdm660/audio`, `system/tools/aidl`, `vendor/arrow`).
+- Removed `rawdump` `/metadata` dependency from `BoardConfig.mk` & `fstab.qcom` so devices with stock `vfat` `mmcblk0p57` boot cleanly without `enablefilecrypto_failed`.
+- Built-in per-app **Hide developer status & ADB debugging** (`Settings -> Sharpener -> Misc -> Hide developer status`) across `SettingsProvider`, `USB_STATE` broadcasts, and `Zygote` + `bionic` native properties (`sys.usb.*`, `init.svc.adbd`) while keeping Developer options and PC ADB fully active.
+- ROM tree patches in `patches/` (`hardware/qcom-caf/sdm660/audio`, `system/tools/aidl`, `vendor/arrow`, `bionic`, `frameworks/base`, `packages/apps/Sharpener`).
 
 ## Quick Build Flow
 ```bash

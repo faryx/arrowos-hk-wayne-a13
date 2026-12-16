@@ -1,0 +1,317 @@
+diff --git a/res/values-in/arrow_strings.xml b/res/values-in/arrow_strings.xml
+index fba4aad..19a6bd1 100644
+--- a/res/values-in/arrow_strings.xml
++++ b/res/values-in/arrow_strings.xml
+@@ -319,4 +319,11 @@
+     <string name="sidebar_title">Bilah Samping</string>
+     <string name="sidebar_summary">Buka aplikasi dengan cepat dalam jendela mengambang</string>
+ 
++    <!-- Hide developer status -->
++    <string name="hide_developer_status_title">Sembunyikan status pengembang</string>
++    <string name="hide_developer_status_summary">Sembunyikan Opsi pengembang dan debugging ADB dari aplikasi terpilih</string>
++    <string name="hide_developer_status_search_hint">Cari aplikasi</string>
++    <string name="hide_developer_status_show_system">Tampilkan aplikasi sistem</string>
++    <string name="hide_developer_status_hide_system">Sembunyikan aplikasi sistem</string>
++
+ </resources>
+diff --git a/res/values/arrow_strings.xml b/res/values/arrow_strings.xml
+index ea9d422..c69f37c 100644
+--- a/res/values/arrow_strings.xml
++++ b/res/values/arrow_strings.xml
+@@ -337,6 +337,13 @@
+     <string name="lockscreen_center_clock_date_title">Center clock &amp; date</string>
+     <string name="lockscreen_center_clock_date_summary">Center lockscreen clock and date horizontally</string>
+ 
++    <!-- Hide developer status -->
++    <string name="hide_developer_status_title">Hide developer status</string>
++    <string name="hide_developer_status_summary">Hide Developer options and ADB debugging status from selected apps</string>
++    <string name="hide_developer_status_search_hint">Search apps</string>
++    <string name="hide_developer_status_show_system">Show system apps</string>
++    <string name="hide_developer_status_hide_system">Hide system apps</string>
++
+     <!-- Sidebar -->
+     <string name="sidebar_title">Sidebar</string>
+     <string name="sidebar_summary">Quickly open apps in a floating window</string>
+diff --git a/res/xml/sharpener_misc.xml b/res/xml/sharpener_misc.xml
+index 8fba455..38e28f1 100644
+--- a/res/xml/sharpener_misc.xml
++++ b/res/xml/sharpener_misc.xml
+@@ -18,6 +18,13 @@
+     android:title="@string/sharpener_misc_title"
+     xmlns:settings="http://schemas.android.com/apk/res/com.android.settings">
+ 
++    <!-- Hide developer status -->
++    <Preference
++        android:key="hide_developer_status"
++        android:title="@string/hide_developer_status_title"
++        android:summary="@string/hide_developer_status_summary"
++        android:fragment="com.arrow.support.fragments.miscellaneous.HideDeveloperStatusSettings" />
++
+     <!-- Sidebar -->
+     <Preference
+         android:key="sidebar"
+diff --git a/src/com/arrow/support/fragments/miscellaneous/HideDeveloperStatusSettings.java b/src/com/arrow/support/fragments/miscellaneous/HideDeveloperStatusSettings.java
+new file mode 100644
+index 0000000..6bd5948
+--- /dev/null
++++ b/src/com/arrow/support/fragments/miscellaneous/HideDeveloperStatusSettings.java
+@@ -0,0 +1,259 @@
++/*
++ * Copyright (C) 2026 ArrowOS-HK
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.arrow.support.fragments.miscellaneous;
++
++import android.app.ActivityManager;
++import android.content.Context;
++import android.content.pm.ApplicationInfo;
++import android.content.pm.PackageManager;
++import android.graphics.drawable.Drawable;
++import android.os.Bundle;
++import android.os.Handler;
++import android.os.Looper;
++import android.os.Process;
++import android.os.UserHandle;
++import android.provider.Settings;
++import android.text.TextUtils;
++import android.view.Menu;
++import android.view.MenuInflater;
++import android.view.MenuItem;
++import android.widget.SearchView;
++
++import androidx.preference.PreferenceScreen;
++import androidx.preference.SwitchPreference;
++
++import com.android.internal.logging.nano.MetricsProto.MetricsEvent;
++import com.android.settings.R;
++import com.android.settings.SettingsPreferenceFragment;
++
++import java.text.Collator;
++import java.util.ArrayList;
++import java.util.Collections;
++import java.util.HashSet;
++import java.util.List;
++import java.util.Locale;
++import java.util.Set;
++import java.util.concurrent.ExecutorService;
++import java.util.concurrent.Executors;
++
++public class HideDeveloperStatusSettings extends SettingsPreferenceFragment {
++
++    private static final int MENU_SEARCH = 1;
++    private static final int MENU_TOGGLE_SYSTEM = 2;
++
++    private final Set<String> mHiddenPackages = new HashSet<>();
++    private final List<AppEntry> mAllApps = new ArrayList<>();
++    private final Handler mMainHandler = new Handler(Looper.getMainLooper());
++    private ExecutorService mExecutor;
++
++    private boolean mShowSystem = false;
++    private String mQuery = "";
++
++    private static final class AppEntry {
++        final String packageName;
++        final String label;
++        final Drawable icon;
++        final boolean isSystem;
++
++        AppEntry(String packageName, String label, Drawable icon, boolean isSystem) {
++            this.packageName = packageName;
++            this.label = label;
++            this.icon = icon;
++            this.isSystem = isSystem;
++        }
++    }
++
++    @Override
++    public void onCreate(Bundle icicle) {
++        super.onCreate(icicle);
++        setHasOptionsMenu(true);
++        if (getActivity() != null) {
++            getActivity().setTitle(R.string.hide_developer_status_title);
++        }
++        PreferenceScreen screen = getPreferenceManager().createPreferenceScreen(requireContext());
++        setPreferenceScreen(screen);
++
++        mExecutor = Executors.newSingleThreadExecutor();
++        loadHiddenPackages();
++        loadAppsAsync();
++    }
++
++    @Override
++    public void onDestroy() {
++        super.onDestroy();
++        if (mExecutor != null) {
++            mExecutor.shutdownNow();
++        }
++    }
++
++    @Override
++    public void onCreateOptionsMenu(Menu menu, MenuInflater inflater) {
++        MenuItem searchItem = menu.add(Menu.NONE, MENU_SEARCH, Menu.NONE,
++                R.string.hide_developer_status_search_hint);
++        searchItem.setIcon(com.android.internal.R.drawable.ic_menu_search);
++        searchItem.setShowAsAction(
++                MenuItem.SHOW_AS_ACTION_IF_ROOM | MenuItem.SHOW_AS_ACTION_COLLAPSE_ACTION_VIEW);
++
++        SearchView searchView = new SearchView(requireContext());
++        searchView.setQueryHint(getString(R.string.hide_developer_status_search_hint));
++        searchView.setOnQueryTextListener(new SearchView.OnQueryTextListener() {
++            @Override
++            public boolean onQueryTextSubmit(String query) {
++                return false;
++            }
++
++            @Override
++            public boolean onQueryTextChange(String newText) {
++                mQuery = newText != null ? newText.trim().toLowerCase(Locale.ROOT) : "";
++                renderPreferences();
++                return true;
++            }
++        });
++        searchItem.setActionView(searchView);
++
++        MenuItem sysItem = menu.add(Menu.NONE, MENU_TOGGLE_SYSTEM, Menu.NONE,
++                mShowSystem ? R.string.hide_developer_status_hide_system
++                            : R.string.hide_developer_status_show_system);
++        sysItem.setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
++        super.onCreateOptionsMenu(menu, inflater);
++    }
++
++    @Override
++    public boolean onOptionsItemSelected(MenuItem item) {
++        if (item.getItemId() == MENU_TOGGLE_SYSTEM) {
++            mShowSystem = !mShowSystem;
++            item.setTitle(mShowSystem ? R.string.hide_developer_status_hide_system
++                                      : R.string.hide_developer_status_show_system);
++            renderPreferences();
++            return true;
++        }
++        return super.onOptionsItemSelected(item);
++    }
++
++    private void loadHiddenPackages() {
++        mHiddenPackages.clear();
++        String raw = Settings.Secure.getStringForUser(
++                requireContext().getContentResolver(),
++                Settings.Secure.HIDE_DEVELOPER_STATUS,
++                UserHandle.USER_CURRENT);
++        if (!TextUtils.isEmpty(raw)) {
++            for (String pkg : raw.split(",")) {
++                String trimmed = pkg.trim();
++                if (!trimmed.isEmpty()) {
++                    mHiddenPackages.add(trimmed);
++                }
++            }
++        }
++    }
++
++    private void saveHiddenPackages() {
++        List<String> sorted = new ArrayList<>(mHiddenPackages);
++        Collections.sort(sorted);
++        String value = TextUtils.join(",", sorted);
++        Settings.Secure.putStringForUser(
++                requireContext().getContentResolver(),
++                Settings.Secure.HIDE_DEVELOPER_STATUS,
++                value,
++                UserHandle.USER_CURRENT);
++    }
++
++    private void loadAppsAsync() {
++        final Context appCtx = requireContext().getApplicationContext();
++        mExecutor.execute(() -> {
++            PackageManager pm = appCtx.getPackageManager();
++            List<ApplicationInfo> installed = pm.getInstalledApplications(0);
++            List<AppEntry> entries = new ArrayList<>(installed.size());
++            for (ApplicationInfo ai : installed) {
++                if (ai.uid < Process.FIRST_APPLICATION_UID) {
++                    continue;
++                }
++                if ("com.android.settings".equals(ai.packageName)) {
++                    continue;
++                }
++                boolean isSystem = (ai.flags & ApplicationInfo.FLAG_SYSTEM) != 0
++                        && (ai.flags & ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0;
++                CharSequence cs = pm.getApplicationLabel(ai);
++                String label = cs != null ? cs.toString() : ai.packageName;
++                Drawable icon = pm.getApplicationIcon(ai);
++                entries.add(new AppEntry(ai.packageName, label, icon, isSystem));
++            }
++            Collator collator = Collator.getInstance();
++            entries.sort((a, b) -> {
++                boolean ah = mHiddenPackages.contains(a.packageName);
++                boolean bh = mHiddenPackages.contains(b.packageName);
++                if (ah != bh) return ah ? -1 : 1;
++                int cmp = collator.compare(a.label, b.label);
++                return cmp != 0 ? cmp : a.packageName.compareTo(b.packageName);
++            });
++            mMainHandler.post(() -> {
++                if (!isAdded()) return;
++                mAllApps.clear();
++                mAllApps.addAll(entries);
++                renderPreferences();
++            });
++        });
++    }
++
++    private void renderPreferences() {
++        PreferenceScreen screen = getPreferenceScreen();
++        if (screen == null || getContext() == null) return;
++        screen.removeAll();
++        Context prefCtx = getPrefContext();
++        ActivityManager am = (ActivityManager) requireContext().getSystemService(
++                Context.ACTIVITY_SERVICE);
++
++        for (AppEntry entry : mAllApps) {
++            if (entry.isSystem && !mShowSystem && !mHiddenPackages.contains(entry.packageName)) {
++                continue;
++            }
++            if (!mQuery.isEmpty()
++                    && !entry.label.toLowerCase(Locale.ROOT).contains(mQuery)
++                    && !entry.packageName.toLowerCase(Locale.ROOT).contains(mQuery)) {
++                continue;
++            }
++            SwitchPreference pref = new SwitchPreference(prefCtx);
++            pref.setKey(entry.packageName);
++            pref.setTitle(entry.label);
++            pref.setSummary(entry.packageName);
++            pref.setIcon(entry.icon);
++            pref.setPersistent(false);
++            pref.setChecked(mHiddenPackages.contains(entry.packageName));
++            pref.setOnPreferenceChangeListener((preference, newValue) -> {
++                boolean enabled = Boolean.TRUE.equals(newValue);
++                if (enabled) {
++                    mHiddenPackages.add(entry.packageName);
++                } else {
++                    mHiddenPackages.remove(entry.packageName);
++                }
++                saveHiddenPackages();
++                if (am != null) {
++                    try {
++                        am.forceStopPackage(entry.packageName);
++                    } catch (Throwable ignored) {
++                    }
++                }
++                return true;
++            });
++            screen.addPreference(pref);
++        }
++    }
++
++    @Override
++    public int getMetricsCategory() {
++        return MetricsEvent.ARROW;
++    }
++}

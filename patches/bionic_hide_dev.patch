@@ -1,0 +1,171 @@
+diff --git a/libc/bionic/system_property_api.cpp b/libc/bionic/system_property_api.cpp
+index a641f12..9ceff91 100644
+--- a/libc/bionic/system_property_api.cpp
++++ b/libc/bionic/system_property_api.cpp
+@@ -34,7 +34,66 @@
+ 
+ #include "private/bionic_defs.h"
+ 
++#include <stdatomic.h>
++#include <string.h>
++
+ static SystemProperties system_properties;
++static _Atomic(bool) g_hide_dev_props = false;
++
++extern "C" void __system_property_set_hide_dev(bool hide) {
++  atomic_store_explicit(&g_hide_dev_props, hide, memory_order_relaxed);
++}
++
++extern "C" bool __system_property_get_hide_dev(void) {
++  return atomic_load_explicit(&g_hide_dev_props, memory_order_relaxed);
++}
++
++static bool sanitize_dev_prop(const char* name, const char* orig, char* out, size_t out_size) {
++  if (!atomic_load_explicit(&g_hide_dev_props, memory_order_relaxed) || name == nullptr || out_size == 0) {
++    return false;
++  }
++  if (strcmp(name, "init.svc.adbd") == 0) {
++    strlcpy(out, "stopped", out_size);
++    return true;
++  }
++  if (strcmp(name, "service.adb.root") == 0) {
++    strlcpy(out, "0", out_size);
++    return true;
++  }
++  if (strcmp(name, "service.adb.tcp.port") == 0 || strcmp(name, "service.adb.tls.port") == 0) {
++    out[0] = '\0';
++    return true;
++  }
++  if (strcmp(name, "sys.usb.state") == 0 ||
++      strcmp(name, "sys.usb.config") == 0 ||
++      strcmp(name, "persist.sys.usb.config") == 0) {
++    if (orig == nullptr || strstr(orig, "adb") == nullptr) {
++      return false;
++    }
++    char tmp[PROP_VALUE_MAX];
++    tmp[0] = '\0';
++    const char* p = orig;
++    bool first = true;
++    while (*p != '\0') {
++      const char* comma = strchr(p, ',');
++      size_t len = comma ? static_cast<size_t>(comma - p) : strlen(p);
++      if (!(len == 3 && strncmp(p, "adb", 3) == 0) && len > 0) {
++        if (!first) strlcat(tmp, ",", sizeof(tmp));
++        size_t cur = strlen(tmp);
++        if (cur + len < sizeof(tmp)) {
++          memcpy(tmp + cur, p, len);
++          tmp[cur + len] = '\0';
++        }
++        first = false;
++      }
++      if (!comma) break;
++      p = comma + 1;
++    }
++    strlcpy(out, tmp[0] ? tmp : "none", out_size);
++    return true;
++  }
++  return false;
++}
+ static_assert(__is_trivially_constructible(SystemProperties),
+               "System Properties must be trivially constructable");
+ 
+@@ -71,7 +130,34 @@ const prop_info* __system_property_find(const char* name) {
+ 
+ __BIONIC_WEAK_FOR_NATIVE_BRIDGE
+ int __system_property_read(const prop_info* pi, char* name, char* value) {
+-  return system_properties.Read(pi, name, value);
++  if (!atomic_load_explicit(&g_hide_dev_props, memory_order_relaxed)) {
++    return system_properties.Read(pi, name, value);
++  }
++  char prop_name[PROP_NAME_MAX];
++  int len = system_properties.Read(pi, name ? name : prop_name, value);
++  const char* actual_name = name ? name : prop_name;
++  char sanitized[PROP_VALUE_MAX];
++  if (value && sanitize_dev_prop(actual_name, value, sanitized, sizeof(sanitized))) {
++    size_t n = strlcpy(value, sanitized, PROP_VALUE_MAX);
++    return static_cast<int>(n < PROP_VALUE_MAX ? n : PROP_VALUE_MAX - 1);
++  }
++  return len;
++}
++
++struct HideDevPropCallbackCtx {
++  void (*orig_cb)(void* cookie, const char* name, const char* value, uint32_t serial);
++  void* orig_cookie;
++};
++
++static void hide_dev_prop_callback_wrapper(void* cookie, const char* name,
++                                           const char* value, uint32_t serial) {
++  auto* ctx = static_cast<HideDevPropCallbackCtx*>(cookie);
++  char sanitized[PROP_VALUE_MAX];
++  if (sanitize_dev_prop(name, value, sanitized, sizeof(sanitized))) {
++    ctx->orig_cb(ctx->orig_cookie, name, sanitized, serial);
++    return;
++  }
++  ctx->orig_cb(ctx->orig_cookie, name, value, serial);
+ }
+ 
+ __BIONIC_WEAK_FOR_NATIVE_BRIDGE
+@@ -79,12 +165,24 @@ void __system_property_read_callback(const prop_info* pi,
+                                      void (*callback)(void* cookie, const char* name,
+                                                       const char* value, uint32_t serial),
+                                      void* cookie) {
+-  return system_properties.ReadCallback(pi, callback, cookie);
++  if (!atomic_load_explicit(&g_hide_dev_props, memory_order_relaxed) || callback == nullptr) {
++    return system_properties.ReadCallback(pi, callback, cookie);
++  }
++  HideDevPropCallbackCtx ctx{callback, cookie};
++  return system_properties.ReadCallback(pi, hide_dev_prop_callback_wrapper, &ctx);
+ }
+ 
+ __BIONIC_WEAK_FOR_NATIVE_BRIDGE
+ int __system_property_get(const char* name, char* value) {
+-  return system_properties.Get(name, value);
++  int len = system_properties.Get(name, value);
++  if (value && atomic_load_explicit(&g_hide_dev_props, memory_order_relaxed)) {
++    char sanitized[PROP_VALUE_MAX];
++    if (sanitize_dev_prop(name, value, sanitized, sizeof(sanitized))) {
++      size_t n = strlcpy(value, sanitized, PROP_VALUE_MAX);
++      return static_cast<int>(n < PROP_VALUE_MAX ? n : PROP_VALUE_MAX - 1);
++    }
++  }
++  return len;
+ }
+ 
+ __BIONIC_WEAK_FOR_NATIVE_BRIDGE
+diff --git a/libc/include/sys/_system_properties.h b/libc/include/sys/_system_properties.h
+index 744a45b..f048978 100644
+--- a/libc/include/sys/_system_properties.h
++++ b/libc/include/sys/_system_properties.h
+@@ -30,6 +30,7 @@
+ #define _INCLUDE_SYS__SYSTEM_PROPERTIES_H
+ 
+ #include <sys/cdefs.h>
++#include <stdbool.h>
+ #include <stdint.h>
+ 
+ #ifndef _REALLY_INCLUDE_SYS__SYSTEM_PROPERTIES_H_
+@@ -132,6 +133,10 @@ int __system_properties_init(void);
+ /* Deprecated: use __system_property_wait instead. */
+ uint32_t __system_property_wait_any(uint32_t __old_serial);
+ 
++/* Per-process hide developer/ADB properties flag (platform internal). */
++void __system_property_set_hide_dev(bool __hide);
++bool __system_property_get_hide_dev(void);
++
+ __END_DECLS
+ 
+ #endif
+diff --git a/libc/libc.map.txt b/libc/libc.map.txt
+index 7397b68..2bf6a14 100644
+--- a/libc/libc.map.txt
++++ b/libc/libc.map.txt
+@@ -1778,7 +1778,9 @@ LIBC_PLATFORM {
+     __system_property_add;
+     __system_property_area__; # var
+     __system_property_area_init;
++    __system_property_get_hide_dev;
+     __system_property_set_filename;
++    __system_property_set_hide_dev;
+     __system_property_update;
+     android_fdsan_get_fd_table;
+     android_fdtrack_compare_exchange_hook; # llndk
