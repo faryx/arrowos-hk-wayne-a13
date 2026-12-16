@@ -20,6 +20,6 @@ apply_if_needed "$ROM_DIR/hardware/qcom-caf/sdm660/audio" "$PATCH_DIR/hardware_q
 apply_if_needed "$ROM_DIR/system/tools/aidl" "$PATCH_DIR/system_tools_aidl.patch"
 apply_if_needed "$ROM_DIR/vendor/arrow" "$PATCH_DIR/vendor_arrow.patch"
 apply_if_needed "$ROM_DIR/bionic" "$PATCH_DIR/bionic_hide_dev.patch"
-apply_patch "system/core" "$PATCH_DIR/system_core_hide_dev_bootloader.patch"
+apply_if_needed "$ROM_DIR/system/core" "$PATCH_DIR/system_core_hide_dev_bootloader.patch"
 apply_if_needed "$ROM_DIR/frameworks/base" "$PATCH_DIR/frameworks_base_hide_dev.patch"
 apply_if_needed "$ROM_DIR/packages/apps/Sharpener" "$PATCH_DIR/packages_apps_Sharpener_hide_dev.patch"
