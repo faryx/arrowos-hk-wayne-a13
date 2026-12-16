@@ -1,8 +1,58 @@
+diff --git a/libc/bionic/NetdClientDispatch.cpp b/libc/bionic/NetdClientDispatch.cpp
+index e6f4a97..f80d0e5 100644
+--- a/libc/bionic/NetdClientDispatch.cpp
++++ b/libc/bionic/NetdClientDispatch.cpp
+@@ -16,7 +16,12 @@
+ 
+ #include "private/NetdClientDispatch.h"
+ 
++#include <errno.h>
++#include <stddef.h>
++#include <string.h>
+ #include <sys/socket.h>
++#include <sys/un.h>
++extern "C" bool __system_property_get_hide_dev(void);
+ 
+ #include "private/bionic_fdtrack.h"
+ 
+@@ -58,7 +63,32 @@ int accept4(int fd, sockaddr* addr, socklen_t* addr_length, int flags) {
+   return FDTRACK_CREATE(__netdClientDispatch.accept4(fd, addr, addr_length, flags));
+ }
+ 
++static bool is_blocked_adb_socket(const sockaddr* addr, socklen_t addr_length) {
++    if (addr == nullptr || addr->sa_family != AF_UNIX ||
++        addr_length <= static_cast<socklen_t>(offsetof(sockaddr_un, sun_path))) {
++        return false;
++    }
++    const auto* un = reinterpret_cast<const sockaddr_un*>(addr);
++    size_t path_len = static_cast<size_t>(addr_length) - offsetof(sockaddr_un, sun_path);
++    // Abstract socket "\0jdwp-control"
++    if (path_len >= 13 && un->sun_path[0] == '\0' &&
++        memcmp(un->sun_path + 1, "jdwp-control", 12) == 0 &&
++        (path_len == 13 || un->sun_path[13] == '\0')) {
++        return true;
++    }
++    // Filesystem socket "/dev/socket/adbd"
++    if (path_len >= 16 && memcmp(un->sun_path, "/dev/socket/adbd", 16) == 0 &&
++        (path_len == 16 || un->sun_path[16] == '\0')) {
++        return true;
++    }
++    return false;
++}
++
+ int connect(int fd, const sockaddr* addr, socklen_t addr_length) {
++    if (__system_property_get_hide_dev() && is_blocked_adb_socket(addr, addr_length)) {
++        errno = ECONNREFUSED;
++        return -1;
++    }
+     return __netdClientDispatch.connect(fd, addr, addr_length);
+ }
+ 
 diff --git a/libc/bionic/system_property_api.cpp b/libc/bionic/system_property_api.cpp
-index a641f12..9ceff91 100644
+index a641f12..1e32ab1 100644
 --- a/libc/bionic/system_property_api.cpp
 +++ b/libc/bionic/system_property_api.cpp
-@@ -34,7 +34,66 @@
+@@ -34,7 +34,74 @@
  
  #include "private/bionic_defs.h"
  
@@ -25,14 +75,22 @@ index a641f12..9ceff91 100644
 +    return false;
 +  }
 +  if (strcmp(name, "init.svc.adbd") == 0) {
++    if (orig == nullptr || orig[0] == '\0') return false;
 +    strlcpy(out, "stopped", out_size);
 +    return true;
 +  }
 +  if (strcmp(name, "service.adb.root") == 0) {
++    if (orig == nullptr || orig[0] == '\0') return false;
++    strlcpy(out, "0", out_size);
++    return true;
++  }
++  if (strcmp(name, "sys.usb.ffs.ready") == 0) {
++    if (orig == nullptr || strcmp(orig, "1") != 0) return false;
 +    strlcpy(out, "0", out_size);
 +    return true;
 +  }
 +  if (strcmp(name, "service.adb.tcp.port") == 0 || strcmp(name, "service.adb.tls.port") == 0) {
++    if (orig == nullptr || orig[0] == '\0') return false;
 +    out[0] = '\0';
 +    return true;
 +  }
@@ -69,7 +127,7 @@ index a641f12..9ceff91 100644
  static_assert(__is_trivially_constructible(SystemProperties),
                "System Properties must be trivially constructable");
  
-@@ -71,7 +130,34 @@ const prop_info* __system_property_find(const char* name) {
+@@ -71,7 +138,34 @@ const prop_info* __system_property_find(const char* name) {
  
  __BIONIC_WEAK_FOR_NATIVE_BRIDGE
  int __system_property_read(const prop_info* pi, char* name, char* value) {
@@ -105,7 +163,7 @@ index a641f12..9ceff91 100644
  }
  
  __BIONIC_WEAK_FOR_NATIVE_BRIDGE
-@@ -79,12 +165,24 @@ void __system_property_read_callback(const prop_info* pi,
+@@ -79,12 +173,24 @@ void __system_property_read_callback(const prop_info* pi,
                                       void (*callback)(void* cookie, const char* name,
                                                        const char* value, uint32_t serial),
                                       void* cookie) {
@@ -121,7 +179,7 @@ index a641f12..9ceff91 100644
  int __system_property_get(const char* name, char* value) {
 -  return system_properties.Get(name, value);
 +  int len = system_properties.Get(name, value);
-+  if (value && atomic_load_explicit(&g_hide_dev_props, memory_order_relaxed)) {
++  if (len > 0 && value && atomic_load_explicit(&g_hide_dev_props, memory_order_relaxed)) {
 +    char sanitized[PROP_VALUE_MAX];
 +    if (sanitize_dev_prop(name, value, sanitized, sizeof(sanitized))) {
 +      size_t n = strlcpy(value, sanitized, PROP_VALUE_MAX);

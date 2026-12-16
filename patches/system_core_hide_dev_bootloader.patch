@@ -1,0 +1,117 @@
+diff --git a/init/property_service.cpp b/init/property_service.cpp
+index 122dab2..8764762 100644
+--- a/init/property_service.cpp
++++ b/init/property_service.cpp
+@@ -1231,7 +1231,7 @@ static void ExportKernelBootProps() {
+         { "ro.boot.serialno",   "ro.serialno",   UNSET, },
+         { "ro.boot.mode",       "ro.bootmode",   "unknown", },
+         { "ro.boot.baseband",   "ro.baseband",   "unknown", },
+-        { "ro.boot.bootloader", "ro.bootloader", "unknown", },
++        { "ro.boot.bootloader", "ro.bootloader", "LA.UM.6.2.r1-04300-sdm660.0", },
+         { "ro.boot.hardware",   "ro.hardware",   "unknown", },
+         { "ro.boot.revision",   "ro.revision",   "0", },
+             // clang-format on
+diff --git a/toolbox/getprop.cpp b/toolbox/getprop.cpp
+index ca345cb..b6d9e56 100644
+--- a/toolbox/getprop.cpp
++++ b/toolbox/getprop.cpp
+@@ -14,8 +14,11 @@
+  * limitations under the License.
+  */
+ 
++#include <dlfcn.h>
+ #include <getopt.h>
++#include <stdint.h>
+ #include <sys/system_properties.h>
++#include <unistd.h>
+ 
+ #include <iostream>
+ #include <string>
+@@ -90,7 +93,87 @@ void PrintProperty(const char* name, const char* default_value, ResultType resul
+     }
+ }
+ 
++namespace {
++
++struct AIBinder;
++struct AIBinder_Class;
++struct AParcel;
++using binder_status_t = int32_t;
++using transaction_code_t = uint32_t;
++using binder_flags_t = uint32_t;
++using AIBinder_Class_onCreate = void* (*)(void*);
++using AIBinder_Class_onDestroy = void (*)(void*);
++using AIBinder_Class_onTransact = binder_status_t (*)(AIBinder*, transaction_code_t, const AParcel*, AParcel*);
++
++void* dummy_on_create(void*) { return nullptr; }
++void dummy_on_destroy(void*) {}
++binder_status_t dummy_on_transact(AIBinder*, transaction_code_t, const AParcel*, AParcel*) {
++    return -2;
++}
++
++void MaybeEnableHideDevProps() {
++    if (getuid() < 10000) {
++        return;
++    }
++    using set_hide_fn_t = void (*)(bool);
++    auto set_hide = reinterpret_cast<set_hide_fn_t>(dlsym(RTLD_DEFAULT, "__system_property_set_hide_dev"));
++    if (set_hide == nullptr) {
++        return;
++    }
++    void* lib = dlopen("libbinder_ndk.so", RTLD_LAZY);
++    if (lib == nullptr) {
++        return;
++    }
++    using check_service_t = AIBinder* (*)(const char*);
++    using class_define_t = AIBinder_Class* (*)(const char*, AIBinder_Class_onCreate, AIBinder_Class_onDestroy, AIBinder_Class_onTransact);
++    using assoc_class_t = bool (*)(AIBinder*, const AIBinder_Class*);
++    using prep_tx_t = binder_status_t (*)(AIBinder*, AParcel**);
++    using transact_t = binder_status_t (*)(AIBinder*, transaction_code_t, AParcel**, AParcel**, binder_flags_t);
++    using dec_strong_t = void (*)(AIBinder*);
++    using read_i32_t = binder_status_t (*)(const AParcel*, int32_t*);
++    using parcel_del_t = void (*)(AParcel*);
++
++    auto check_service = reinterpret_cast<check_service_t>(dlsym(lib, "AServiceManager_checkService"));
++    auto class_define = reinterpret_cast<class_define_t>(dlsym(lib, "AIBinder_Class_define"));
++    auto assoc_class = reinterpret_cast<assoc_class_t>(dlsym(lib, "AIBinder_associateClass"));
++    auto prep_tx = reinterpret_cast<prep_tx_t>(dlsym(lib, "AIBinder_prepareTransaction"));
++    auto transact = reinterpret_cast<transact_t>(dlsym(lib, "AIBinder_transact"));
++    auto dec_strong = reinterpret_cast<dec_strong_t>(dlsym(lib, "AIBinder_decStrong"));
++    auto read_i32 = reinterpret_cast<read_i32_t>(dlsym(lib, "AParcel_readInt32"));
++    auto parcel_del = reinterpret_cast<parcel_del_t>(dlsym(lib, "AParcel_delete"));
++
++    if (!check_service || !class_define || !assoc_class || !prep_tx || !transact || !dec_strong || !read_i32 || !parcel_del) {
++        return;
++    }
++    AIBinder* binder = check_service("activity");
++    if (binder == nullptr) {
++        return;
++    }
++    AIBinder_Class* cls = class_define("android.app.IActivityManager",
++                                       dummy_on_create, dummy_on_destroy, dummy_on_transact);
++    if (cls != nullptr && assoc_class(binder, cls)) {
++        AParcel* in = nullptr;
++        AParcel* out = nullptr;
++        if (prep_tx(binder, &in) == 0 && in != nullptr) {
++            constexpr transaction_code_t kTxIsHideDevUid = 0x00000001u + 0x4844u;
++            if (transact(binder, kTxIsHideDevUid, &in, &out, 0) == 0 && out != nullptr) {
++                int32_t ex = -1;
++                int32_t hidden = 0;
++                if (read_i32(out, &ex) == 0 && ex == 0 && read_i32(out, &hidden) == 0 && hidden == 1) {
++                    set_hide(true);
++                }
++            }
++            if (out != nullptr) parcel_del(out);
++            if (in != nullptr) parcel_del(in);
++        }
++    }
++    dec_strong(binder);
++}
++
++}  // namespace
++
+ extern "C" int getprop_main(int argc, char** argv) {
++    MaybeEnableHideDevProps();
+     auto result_type = ResultType::Value;
+ 
+     while (true) {
